@@ -27,6 +27,17 @@ class Candidate:
     format_name: str
 
 
+@dataclass(frozen=True)
+class CompressionResult:
+    candidate: Candidate
+    original_size: int
+
+    @property
+    def compression_ratio(self) -> float:
+        return 1 - self.candidate.path.stat().st_size / self.original_size
+
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Compress ~/Downloads/스크린샷*.png using WebP and pngquant."
@@ -107,12 +118,13 @@ def make_pngquant(source: Path, output: Path, quality: str) -> None:
     )
 
 
-def process(source: Path, compressed_dir: Path, original_dir: Path, args: argparse.Namespace) -> Candidate:
+def process(source: Path, compressed_dir: Path, original_dir: Path, args: argparse.Namespace) -> CompressionResult:
     if not source.is_file():
         raise FileNotFoundError(f"Not a file: {source}")
     if source.suffix.lower() != ".png":
         raise ValueError(f"Only PNG files are supported: {source}")
 
+    original_size = source.stat().st_size
     with tempfile.TemporaryDirectory(prefix="compress-screenshot-") as temp_dir_name:
         temp_dir = Path(temp_dir_name)
         webp = temp_dir / f"{source.stem}.webp"
@@ -139,7 +151,7 @@ def process(source: Path, compressed_dir: Path, original_dir: Path, args: argpar
         original_destination = unique_destination(original_dir, source.name)
         shutil.move(str(source), original_destination)
 
-    return Candidate(winner_destination, winner.format_name)
+    return CompressionResult(Candidate(winner_destination, winner.format_name), original_size)
 
 
 def main() -> int:
@@ -166,7 +178,11 @@ def main() -> int:
         source = source.expanduser()
         try:
             result = process(source, compressed_dir, original_dir, args)
-            print(f"{source.name} -> {result.path.name} ({result.format_name}, {result.path.stat().st_size:,} bytes)")
+            compressed_size = result.candidate.path.stat().st_size
+            print(
+                f"{source.name} -> {result.candidate.format_name}: "
+                f"({result.compression_ratio:.1%} smaller, {compressed_size:,} bytes)"
+            )
         except (OSError, subprocess.CalledProcessError, ValueError) as error:
             failures += 1
             detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
